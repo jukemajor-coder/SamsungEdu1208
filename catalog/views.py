@@ -26,7 +26,8 @@ def home(request):
 
 def product_list(request):
     """본사 상품 목록. ?category=<slug>로 종류를 고른다. 판매 중지 상품은 보여 주지 않는다(R1)."""
-    products = Product.objects.filter(is_active=True).order_by("category__display_order", "name")
+    # 행마다 쓰는 종류 · 재료 · 재고 · 별점을 미리 가져와, 쿼리 수가 상품 수와 무관하게 한다(N+1 방지)
+    products = Product.with_list_values(Product.objects.filter(is_active=True)).order_by("category__display_order", "name")
     selected = None
     slug = request.GET.get("category")
     if slug:
