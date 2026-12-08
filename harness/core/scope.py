@@ -45,6 +45,26 @@ def only_record_changed(tag, rel):
     return locked_part(r.stdout) == locked_part(now.read_text(encoding="utf-8"))
 
 
+def next_baseline_parent(problem, tag):
+    """다음 문제의 베이스라인 태그가 있고 작업 트리가 깨끗하면, 그 태그 직전 커밋을 돌려준다(없으면 None).
+
+    문제 N의 [범위]는 baseline-N부터 문제 N 수정까지만 봐야 한다. 문제 N+1 작업이 이미 커밋돼 있어도
+    그 변경이 문제 N의 범위 밖으로 잡히지 않게 한다. 커밋하지 않은 변경이 있으면 지금 하는 수정이므로 HEAD 기준으로 본다.
+    """
+    m = re.fullmatch(r"(.*?)(\d+)", tag)
+    if not m or int(m.group(2)) != problem:
+        return None
+    nxt = f"{m.group(1)}{problem + 1}"
+    if git_lines("rev-parse", "--verify", "--quiet", nxt)[0] != 0:
+        return None
+    if git_lines("merge-base", "--is-ancestor", tag, nxt)[0] != 0 or git_lines("merge-base", "--is-ancestor", nxt, "HEAD")[0] != 0:
+        return None
+    if git_lines("status", "--porcelain", "--untracked-files=no")[1]:
+        return None
+    code, parent = git_lines("rev-parse", "--verify", "--quiet", f"{nxt}^")
+    return parent[0] if code == 0 and parent else None
+
+
 def check(problem, base=None):
     """[범위] 한 줄을 출력한다. 범위를 어겼거나 확인할 수 없으면 False."""
     tag = base or f"baseline-{problem}"
@@ -64,8 +84,13 @@ def check(problem, base=None):
         return False
 
     allowed = contract.allowed_files(problem)
-    _, changed = git_lines("diff", "--name-only", "--relative", tag, "--", ".")
-    _, added = git_lines("ls-files", "--others", "--exclude-standard")  # 아직 커밋하지 않은 새 파일
+    end = next_baseline_parent(problem, tag)
+    if end:  # 뒤 문제의 베이스라인이 이미 있으면, 이 문제의 변경은 그 직전까지만 본다
+        _, changed = git_lines("diff", "--name-only", "--relative", tag, end, "--", ".")
+        added = []
+    else:
+        _, changed = git_lines("diff", "--name-only", "--relative", tag, "--", ".")
+        _, added = git_lines("ls-files", "--others", "--exclude-standard")  # 아직 커밋하지 않은 새 파일
     files = sorted(set(changed) | set(added))
     locked = [f for f in files if f.startswith(LOCKED) and not only_record_changed(tag, f)]
     app_files = [f for f in files if not f.startswith(LOCKED + OWN)]
